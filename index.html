@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>Agenda Pro</title>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+    
+    <style>
+        body { font-family: sans-serif; background: #fce4ec; padding: 20px; }
+        .bloco { background: white; padding: 25px; border-radius: 20px; max-width: 450px; margin: auto; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        h2 { color: #d81b60; text-align: center; }
+        input, select, button { width: 100%; padding: 15px; margin: 8px 0; border: 2px solid #f8bbd0; border-radius: 10px; box-sizing: border-box; }
+        button { background: #d81b60; color: white; border: none; font-weight: bold; cursor: pointer; }
+        .oculto { display: none; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
+        .status-agenda { text-align: center; font-weight: bold; margin-bottom: 10px; padding: 5px; border-radius: 5px; }
+        .aberta { background: #e8f5e9; color: green; }
+        .fechada { background: #ffebee; color: red; }
+    </style>
+</head>
+<body>
+
+<div id="login" class="bloco">
+    <h2>Agendas</h2>
+    <input type="password" id="campoSenha" placeholder="Digite ou crie seus 5 dígitos">
+    <button onclick="entrar()">Entrar</button>
+</div>
+
+<div id="painel" class="bloco oculto">
+    <h2>Painel de Controle</h2>
+    <div id="statusPainel" class="status-agenda">Carregando status...</div>
+    <button onclick="definirAgenda(true)" style="background: green;">ABRIR AGENDAMENTO</button>
+    <button onclick="definirAgenda(false)" style="background: red;">FECHAR AGENDAMENTO</button>
+    <h3>Agendamentos:</h3>
+    <table id="tabelaAgenda">
+        <thead><tr><th>Cliente</th><th>Serviço</th><th>Data</th><th>Hora</th></tr></thead>
+        <tbody id="lista"></tbody>
+    </table>
+    <button onclick="location.reload()" style="background: #555; margin-top: 20px;">Sair</button>
+</div>
+
+<div id="cliente" class="bloco oculto">
+    <h2>Agendar Horário</h2>
+    <div id="statusCliente" class="status-agenda">Carregando status...</div>
+    <div id="formularioCliente">
+        <input type="text" id="nome" placeholder="Nome Completo">
+        <select id="serv">
+            <option>Corte Feminino/Masculino</option>
+            <option>Coloração</option>
+            <option>Mechas e Luzes</option>
+        </select>
+        <input type="date" id="data">
+        <input type="time" id="hora">
+        <button onclick="agendar()">Confirmar Agendamento</button>
+    </div>
+    <button onclick="location.reload()" style="background: #555; margin-top: 20px;">Voltar / Sair</button>
+</div>
+
+<script>
+    const zap = "5567998381864"; //Coloque o Whats da dona aqui
+
+    // ==========================================
+    // 🚨 ATENÇÃO BRUNO: CONFIGURAÇÃO DO FIREBASE 🚨
+    // Crie um projeto gratuito no Firebase, ative o "Realtime Database" e cole suas chaves aqui:
+    // ==========================================
+    const firebaseConfig = {
+        apiKey: "SUA_API_KEY",
+        authDomain: "SEU_PROJECT_ID.firebaseapp.com",
+        databaseURL: "https://SEU_PROJECT_ID-default-rtdb.firebaseio.com",
+        projectId: "SEU_PROJECT_ID",
+        storageBucket: "SEU_PROJECT_ID.appspot.com",
+        messagingSenderId: "SEU_SENDER_ID",
+        appId: "SUA_APP_ID"
+    };
+    
+    // Inicializa o Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // Lembrar código do cliente localmente para facilitar a entrada
+    window.onload = function() {
+        const codigoSalvo = localStorage.getItem('meuCodigoIndividual');
+        if (codigoSalvo) { document.getElementById('campoSenha').value = codigoSalvo; }
+        ouvirStatusAgenda();
+    };
+
+    // Fica vigiando a internet para saber se a dona abriu ou fechou a agenda
+    let agendaEstaAberta = true;
+    function ouvirStatusAgenda() {
+        db.ref('agendaAberta').on('value', (snapshot) => {
+            agendaEstaAberta = snapshot.val() !== false; // Padrão é true se não existir
+            
+            const statusPainel = document.getElementById('statusPainel');
+            const statusCliente = document.getElementById('statusCliente');
+            const formCliente = document.getElementById('formularioCliente');
+
+            if (agendaEstaAberta) {
+                if(statusPainel) { statusPainel.innerText = "Status: AGENDA ABERTA"; statusPainel.className = "status-agenda aberta"; }
+                if(statusCliente) { statusCliente.innerText = "Agenda Aberta - Escolha seu horário"; statusCliente.className = "status-agenda aberta"; }
+                if(formCliente) formCliente.style.display = "block";
+            } else {
+                if(statusPainel) { statusPainel.innerText = "Status: AGENDA FECHADA"; statusPainel.className = "status-agenda fechada"; }
+                if(statusCliente) { statusCliente.innerText = "Desculpe, os agendamentos estão fechados no momento."; statusCliente.className = "status-agenda fechada"; }
+                if(formCliente) formCliente.style.style.display = "none"; // Some com os campos pro cliente não agendar
+            }
+        });
+    }
+
+    function entrar() {
+        const s = document.getElementById('campoSenha').value;
+        
+        if (s === "1") {
+            document.getElementById('login').classList.add('oculto');
+            document.getElementById('painel').classList.remove('oculto');
+            ouvirAgendamentosPainel(); // Ativa a sincronização do painel
+        } else if (s.length === 5) {
+            // Verifica na internet se o código já é de outra pessoa
+            db.ref('usuarios/' + s).once('value').then((snapshot) => {
+                const idAparelhoAtual = localStorage.getItem('idAparelho') || Math.random().toString(36).substring(2);
+                localStorage.setItem('idAparelho', idAparelhoAtual);
+
+                if (snapshot.exists() && snapshot.val() !== idAparelhoAtual) {
+                    alert("Esse código já está em uso por outro cliente. Escolha outro!");
+                } else {
+                    // Salva que esse código pertence a este aparelho
+                    db.ref('usuarios/' + s).set(idAparelhoAtual);
+                    localStorage.setItem('meuCodigoIndividual', s);
+
+                    document.getElementById('login').classList.add('oculto');
+                    document.getElementById('cliente').classList.remove('oculto');
+                }
+            });
+        } else { 
+            alert("Código inválido. Digite 5 dígitos."); 
+        }
+    }
+
+    // Altera o status na nuvem para TODO MUNDO ao mesmo tempo
+    function definirAgenda(status) {
+        db.ref('agendaAberta').set(status).then(() => {
+            alert("Agenda " + (status ? "Aberta" : "Fechada") + " com sucesso!");
+        });
+    }
+
+    function agendar() {
+        if (!agendaEstaAberta) {
+            alert("A agenda está fechada no momento.");
+            return;
+        }
+        
+        const n = document.getElementById('nome').value;
+        const s = document.getElementById('serv').value;
+        const d = document.getElementById('data').value;
+        const h = document.getElementById('hora').value;
+
+        if(!n || !d || !h) { alert("Preencha todos os campos!"); return; }
+
+        // Salva direto no Banco de Dados da Internet
+        const novoAgendamentoRef = db.ref('agendamentos').push();
+        novoAgendamentoRef.set({n, s, d, h}).then(() => {
+            
+            // Mensagem do WhatsApp muito mais limpa e profissional
+            const textoWhats = encodeURIComponent(
+`Olá! Gostaria de confirmar um horário:
+
+👤 *Cliente:* ${n}
+💇‍♀️ *Serviço:* ${s}
+📅 *Data:* ${d.split('-').reverse().join('/')}
+⏰ *Horário:* ${h}
+
+Aguardando confirmação! Obrigado.`
+            );
+
+            window.open(`https://wa.me/${zap}?text=${textoWhats}`, '_blank');
+            alert("Agendado com sucesso!");
+            
+            document.getElementById('nome').value = '';
+            document.getElementById('data').value = '';
+            document.getElementById('hora').value = '';
+        });
+    }
+
+    // Puxa e atualiza os agendamentos na tela da dona em TEMPO REAL
+    function ouvirAgendamentosPainel() {
+        db.ref('agendamentos').on('value', (snapshot) => {
+            const corpoTabela = document.getElementById('lista');
+            corpoTabela.innerHTML = "";
+            
+            if(!snapshot.exists()) {
+                corpoTabela.innerHTML = `<tr><td colspan="4" style="text-align:center;">Nenhum agendamento encontrado.</td></tr>`;
+                return;
+            }
+
+            snapshot.forEach((childSnapshot) => {
+                const item = childSnapshot.val();
+                // Formata a data de AAAA-MM-DD para DD/MM/AAAA na tabela
+                const dataFormatada = item.d.split('-').reverse().join('/');
+                corpoTabela.innerHTML += `<tr><td>${item.n}</td><td>${item.s}</td><td>${dataFormatada}</td><td>${item.h}</td></tr>`;
+            });
+        });
+    }
+</script>
+</body>
+</html>
